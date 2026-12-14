@@ -7,10 +7,19 @@
 | **Date** | 14 December 2026 |
 | **Feature** | Public peer recognition on the internal employee portal |
 | **Builds on** | Version 1, the AI-generated draft from the initial prompt |
+| **Repository** | <https://github.com/Bructi/kudos> |
 
 This document is the source of truth for the Kudos feature. The code in this
 repository was written from it. Where the code and this document disagree, the
 document wins and the code is the bug.
+
+### Revision history
+
+| Version | Date | Change | By |
+|---|---|---|---|
+| 1 | 10 Dec 2026 | First draft from the initial prompt. Stories, happy path, no failures | AI assistant |
+| 2 | 12 Dec 2026 | Moderation added (US-07 to US-10), schema fields, edge cases, error shape, security, plan. Reviewed line by line | Architect |
+| 2.1 | 14 Dec 2026 | Added non-functional targets (§3.4), lifecycle (§4.3), decision log (§4.10), risks and test map (§5). Wording fixed where it did not match the built code | Architect |
 
 ---
 
@@ -42,6 +51,19 @@ log), input validation, error handling, responsive layout.
 comments on kudos, points or badges, team and department filters, public
 internet access, mobile apps, single sign-on. Each of these is a reasonable next
 step and each needs its own specification.
+
+### 1.1 Words used in this document
+
+| Word | Means here |
+|---|---|
+| Kudos (plural and singular) | One message of thanks, from one employee to one colleague |
+| Feed | The public, read-only list of visible kudos |
+| Hide | Take a kudos off the feed and keep the row. Reversible |
+| Restore | Make a hidden kudos visible again |
+| Delete | Remove the row for good. Only the audit copy stays |
+| Report | An employee asking an administrator to look at a kudos. Not a downvote |
+| Moderation log | Append-only table of every hide, restore and delete |
+| Session | The signed cookie that says who is signed in |
 
 ---
 
@@ -113,8 +135,8 @@ Acceptance criteria:
 - [x] Only visible kudos appear. Hidden and deleted kudos never appear.
 - [x] Each card shows sender name, recipient name, the message and a relative
       time ("4 minutes ago") with the exact time on hover.
-- [x] The feed loads 10 items, then a "Show older kudos" button loads the next
-      page.
+- [x] The page shows 10 items per request, then a "Show older kudos" button
+      loads the next page. The API default is 20 and the maximum is 50.
 - [x] The total count of visible kudos is shown.
 - [x] An empty feed shows a friendly message, not a blank area.
 
@@ -227,6 +249,25 @@ Acceptance criteria:
 | Payload over 32 KB | `413`, refused before the app reads it |
 | Database locked or broken | `500 server_error`, generic message, full traceback in the log |
 | Two admins hide the same kudos at once | First one wins, second gets `409` |
+| JSON body that is an array or a string | `400 invalid_json`, refused before any rule runs |
+| Session cookie removed by hand | Next request returns `401`; the page shows sign-in again |
+
+### 3.4 Non-functional requirements
+
+These are the numbers a reviewer can check, not wishes.
+
+| Area | Target | How it is met |
+|---|---|---|
+| Feed latency | Page one under 100 ms for 100,000 kudos | Index `(is_visible, created_at DESC, id DESC)`; one joined query per page; no N+1 |
+| Page weight | Under 60 KB total, no third-party requests | Hand-written CSS and JS, no fonts, no CDN |
+| Response headers | All security headers on every response | `after_request` hook in `app.py` |
+| Payload limit | 32 KB per request, 500 characters per message | `MAX_CONTENT_LENGTH`, `clean_message` |
+| Cache | API responses are `no-store` | Set in `after_request` for `/api/*` |
+| Availability | Bad input never returns `500` | One error handler per exception type; `422`, `403`, `409`, `429` carry meaning |
+| Accessibility | Keyboard only, visible focus, 4.5:1 contrast, labelled fields, `role="alert"` for errors | Static review of `index.html` and `styles.css` |
+| Screen sizes | 320 px to 1440 px, one column below 860 px | Fluid layout with `clamp()`; checked at 660 px and full width |
+| Test signal | 19 automated tests, no network, no shared state | One temporary database per test |
+| Restart safety | A restart loses no data and no session | SQLite on disk, stateless signed cookie |
 
 ---
 
@@ -320,6 +361,22 @@ Indexes: `(is_visible, created_at DESC, id DESC)` for the feed,
 `(recipient_id, created_at)` and `(sender_id, created_at)` for the rate limit and
 future filters, `(status, kudos_id)` for the report queue.
 
+**Lifecycle of one kudos.** The four moderation fields are what make the states
+possible. A kudos is never in two states at once:
+
+| State | `is_visible` | `moderated_by` | `moderated_at` | `reason_for_moderation` | Visible on the feed |
+|---|---|---|---|---|---|
+| New | `1` | `NULL` | `NULL` | `NULL` | Yes |
+| Reported, not acted on | `1` | `NULL` | `NULL` | `NULL` | Yes — a report alone changes nothing |
+| Hidden | `0` | admin id | time | text, may be empty | No |
+| Restored | `1` | `NULL` | `NULL` | `NULL` | Yes, and open reports become `dismissed` |
+| Deleted | row gone | — | — | — | No; the snapshot lives in `moderation_log` |
+
+Transitions: new → hidden → restored → hidden again (allowed), and any state →
+deleted. Restoring clears the three moderation fields on purpose: the history of
+who hid it lives in the log, not in the row, so the row cannot drift out of step
+with the log.
+
 ### 4.4 API endpoints
 
 All endpoints return JSON. All data endpoints need a session cookie. Every
@@ -360,8 +417,22 @@ Content-Type: application/json
 ```
 
 Error codes: `unauthenticated`, `forbidden`, `not_found`, `validation_error`,
-`invalid_credentials`, `duplicate`, `rate_limited`, `already_hidden`,
-`already_visible`, `already_reported`, `unsupported_media_type`, `server_error`.
+`invalid_json`, `invalid_credentials`, `duplicate`, `rate_limited`,
+`already_hidden`, `already_visible`, `already_reported`,
+`unsupported_media_type`, `server_error`.
+
+Request rules, in order of application:
+
+1. Session cookie present and the user still exists → else `401`.
+2. `Content-Type: application/json` on every `POST` and `DELETE` → else `415`.
+3. Body is a JSON object → else `400 invalid_json`.
+4. Role allows the route → else `403`.
+5. The kudos, recipient or user exists → else `404`.
+6. Field rules from §3.2 → else `422`.
+7. State conflict (already hidden, already reported) → else `409`.
+
+Reading the order matters: an employee who calls an admin route gets `403`, not
+`404`, so the response never confirms that a hidden kudos exists.
 
 ### 4.5 Front end components
 
@@ -442,6 +513,26 @@ no multi-factor sign-in; there is no audit for reads.
 - Focus styles are visible; the compose form moves focus to the field at fault.
 - Colour contrast is at least 4.5:1 for body text.
 - Layout is fluid with `clamp()`, and collapses to one column below 860 px.
+- Tap targets are at least 40 px high. The layout is checked at 320 px, 660 px
+  and full width.
+
+### 4.10 Decisions and rejected alternatives
+
+A decision with no reason is a rumour. These are the choices a reviewer is most
+likely to question.
+
+| Decision taken | Alternatives rejected | Why |
+|---|---|---|
+| Soft hide with `is_visible` plus a separate audit table | `DELETE` only; a `status` text column | Soft hide is reversible and cheap. A status column attracts more states than the feature needs, and the audit table is needed for delete anyway |
+| `moderation_log` with no foreign key and a text snapshot | Foreign key with `ON DELETE SET NULL` | The evidence must outlive the row. A snapshot is the only way to answer "what did it say" after a delete |
+| Reports are private and capped at one per user | Public downvotes, Like/Dislike counts | Public counts turn recognition into a popularity contest and let one person remove a kudos |
+| JSON-only bodies plus `SameSite=Lax` for CSRF | CSRF tokens in a hidden field and a session store | No forms, no HTML posts. A cross-site form cannot send `application/json`, so the guard is one check in one place. A token would add state for no extra protection here |
+| Signed cookie sessions | Server-side session table | Stateless restarts, one less table, and the cookie carries only a user id |
+| Flask with plain HTML/CSS/JS | React, Django, FastAPI | The feature is one page. A build step and a framework add maintenance and no user value at this size |
+| SQLite with WAL | PostgreSQL | Zero setup for an internal tool at this size. The schema and queries port over when one server is not enough |
+| Offset pagination capped at 50 | Cursor pagination from day one | The feed is small. The index already supports a cursor switch later |
+| Small blocklist, human review | A large word list, or an outside moderation service | A list that nobody maintains gives false confidence. The administrator is the real control |
+| Messages only, no reactions or points | Likes, badges, leaderboards | Not asked for. Each one adds schema, rules and a way to game the feature |
 
 ---
 
@@ -468,6 +559,39 @@ no multi-factor sign-in; there is no audit for reads.
 
 Dependencies in one line: schema → rules and app shell → auth → colleague list →
 create → feed → report → hide/restore → delete → queue → front end → polish.
+
+### Risks
+
+| Risk | Likelihood | Impact | Mitigation in this version |
+|---|---|---|---|
+| A colleague is named in a cruel kudos | Medium | High | Report flow, administrator hide within minutes, audit copy of the text |
+| Spam or a flood | Medium | Medium | Rate limit, duplicate rule, link ban, blocklist |
+| Moderation is used to silence fair praise | Low | High | Every action is attributed and logged with a reason; the row survives a hide |
+| Demo login reaches production | Low | High | Documented as demo only; production checklist in the README requires SSO |
+| SQLite file corrupts or is lost | Low | High | WAL mode, one writer, backup step in the checklist |
+| One administrator is unavailable | Medium | Medium | Any user with `role = 'admin'` can act; the role is a column, not a separate account |
+| Growth beyond one server | Low | Medium | Indexed queries, capped pages, and a documented move to PostgreSQL |
+
+### Test map (requirement → test)
+
+| Requirement | Test in `tests/test_app.py` |
+|---|---|
+| US-01 sign-in and session | `test_feed_and_kudos_need_a_signed_in_user`, `test_bad_password_and_unknown_email_look_the_same`, `test_logout_ends_the_session` |
+| US-02 colleague list | `test_unknown_recipient_is_refused`, `test_api_never_returns_a_password_hash_or_other_emails` |
+| US-03, US-04 message and submit | `test_user_can_send_kudos_and_sees_it_in_the_feed`, `test_message_rules` |
+| US-05 feed and pagination | `test_feed_is_paginated`, `test_page_size_is_capped` |
+| US-06 report | `test_report_puts_kudos_in_the_admin_queue_once`, `test_hidden_kudos_cannot_be_reported` |
+| US-07 hide | `test_admin_hide_takes_kudos_off_the_feed_and_keeps_the_reason`, `test_employee_cannot_moderate` |
+| US-08 restore | `test_admin_can_restore_a_hidden_kudos` |
+| US-09 delete with audit | `test_admin_delete_removes_the_kudos_but_keeps_the_audit_copy` |
+| US-10 queue | `test_report_puts_kudos_in_the_admin_queue_once` |
+| §3.2 duplicate and rate limit | `test_same_message_to_same_person_twice_is_refused`, `test_rate_limit_stops_a_flood` |
+| §4.6 CSRF guard | `test_state_changing_calls_need_json` |
+| §3.2 self-kudos | `test_kudos_to_yourself_is_refused` |
+
+Every row above passes today: `python -m unittest discover -s tests` reports
+`Ran 19 tests ... OK`. US-11 (responsive) and US-12 (error wording) are checked
+by hand, in the browser, and are not yet automated.
 
 ### Testing strategy
 
