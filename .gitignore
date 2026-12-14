@@ -1,0 +1,19 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Local database and its write-ahead files
+*.db
+*.db-wal
+*.db-shm
+
+# Secrets and local settings
+.env
+
+# Editor and OS noise
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

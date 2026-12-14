@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Kudos — thank a colleague</title>
+  <link rel="stylesheet" href="/static/styles.css">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>👏</text></svg>">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="brand-mark">👏</span> Kudos</div>
+    <div class="topbar-right">
+      <span id="who" class="who"></span>
+      <button id="sign-out" class="ghost" type="button" hidden>Sign out</button>
+    </div>
+  </header>
+
+  <main>
+    <!-- Sign in ------------------------------------------------------------>
+    <section id="login-view" class="card login" aria-labelledby="login-title">
+      <h1 id="login-title">Welcome back</h1>
+      <p class="muted">Sign in with your work email to give thanks to a colleague.</p>
+      <form id="login-form" novalidate>
+        <label for="email">Email</label>
+        <input id="email" name="email" type="email" autocomplete="username"
+               placeholder="you@datacom.example" required>
+        <label for="password">Password</label>
+        <input id="password" name="password" type="password" autocomplete="current-password" required>
+        <button type="submit" class="primary">Sign in</button>
+        <p id="login-error" class="error" role="alert"></p>
+      </form>
+      <p class="hint">
+        Demo accounts: <code>alice@datacom.example</code> (employee) or
+        <code>admin@datacom.example</code> (administrator).<br>
+        Password: <code>Password123!</code>
+      </p>
+    </section>
+
+    <!-- App ---------------------------------------------------------------->
+    <section id="app-view" hidden>
+      <div class="layout">
+        <section class="card compose" aria-labelledby="compose-title">
+          <h2 id="compose-title">Give kudos</h2>
+          <form id="kudos-form" novalidate>
+            <label for="recipient">Colleague</label>
+            <select id="recipient" name="recipient_id" required>
+              <option value="">Choose a colleague…</option>
+            </select>
+            <label for="message">Message</label>
+            <textarea id="message" name="message" rows="5" maxlength="500"
+                      placeholder="Say what they did and why it mattered." required></textarea>
+            <div class="compose-footer">
+              <span id="counter" class="counter">0 / 500</span>
+              <button type="submit" class="primary">Send kudos</button>
+            </div>
+            <p id="compose-error" class="error" role="alert"></p>
+            <p id="compose-ok" class="ok" role="status"></p>
+          </form>
+        </section>
+
+        <section class="feed" aria-labelledby="feed-title">
+          <div class="feed-head">
+            <h2 id="feed-title">Latest kudos</h2>
+            <span id="feed-count" class="muted"></span>
+          </div>
+          <ul id="feed-list" class="feed-list"></ul>
+          <p id="feed-empty" class="muted empty" hidden>
+            No kudos yet. Be the first to thank someone.
+          </p>
+          <button id="more" class="ghost wide" type="button" hidden>Show older kudos</button>
+        </section>
+
+        <section id="admin-panel" class="card admin" aria-labelledby="admin-title" hidden>
+          <div class="feed-head">
+            <h2 id="admin-title">Moderation</h2>
+            <span class="badge">Administrator</span>
+          </div>
+          <p class="muted">
+            Hidden kudos and reported kudos appear here. The public feed never shows them.
+          </p>
+          <ul id="flagged-list" class="feed-list"></ul>
+          <p id="flagged-empty" class="muted empty" hidden>Nothing needs a decision. Well done.</p>
+        </section>
+      </div>
+    </section>
+  </main>
+
+  <!-- One kudos card ------------------------------------------------------->
+  <template id="kudos-template">
+    <li class="kudos">
+      <div class="kudos-head">
+        <span class="pair"><strong class="sender"></strong><span class="arrow">→</span><strong class="recipient"></strong></span>
+        <time class="when"></time>
+      </div>
+      <p class="message"></p>
+      <div class="kudos-actions">
+        <button type="button" class="ghost small report">Report</button>
+      </div>
+    </li>
+  </template>
+
+  <!-- One moderation card -------------------------------------------------->
+  <template id="flagged-template">
+    <li class="kudos flagged">
+      <div class="kudos-head">
+        <span class="pair"><strong class="sender"></strong><span class="arrow">→</span><strong class="recipient"></strong></span>
+        <time class="when"></time>
+      </div>
+      <p class="message"></p>
+      <p class="meta"></p>
+      <div class="kudos-actions">
+        <button type="button" class="ghost small hide">Hide</button>
+        <button type="button" class="ghost small restore">Restore</button>
+        <button type="button" class="danger small delete">Delete</button>
+      </div>
+    </li>
+  </template>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
