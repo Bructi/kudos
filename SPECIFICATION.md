@@ -2,9 +2,9 @@
 
 | | |
 |---|---|
-| **Status** | Approved — version 2, after architect review |
+| **Status** | Approved — version 2.1, after architect review |
 | **Author** | Graduate Developer, Datacom (architect role) |
-| **Date** | 14 December 2026 |
+| **Date** | 14 December 2026 (first draft 10 December 2026) |
 | **Feature** | Public peer recognition on the internal employee portal |
 | **Builds on** | Version 1, the AI-generated draft from the initial prompt |
 | **Repository** | <https://github.com/Bructi/kudos> |
